@@ -71,3 +71,46 @@ spec struct frozen at warmup. Design doc TBD after stage-1 numbers.
   f-string sites may want a fused writer uop eventually — out of scope
   for stages 1-2, noted for stage 3.
 - **G6 breadth**: bool=139ns, None=158ns (object.__format__ fallback).
+
+## Stage-2 mechanical specification (from main-branch source reading, Dec 10)
+
+### Current state on main (confirmed open lane)
+`FORMAT_WITH_SPEC` (bytecodes.c:5878) is UNSPECIALIZED: bare
+`PyObject_Format(value, fmt_spec)` — full dict-dispatch every call.
+`FORMAT_SIMPLE` has only the str-identity fast path; bare-float {x}
+(the 780ns repr anomaly) goes through generic PyObject_Format(v, NULL).
+
+### Inline-cache constraints (pycore_code.h)
+Caches are uint16_t code units after a _Py_BackoffCounter. Pointers
+ARE storable (cf. _PyLoadMethodCache.descr[4] = 64-bit descriptor)
+when protected by a version guard (type_version[2]). A 72-byte
+InternalFormatSpec does NOT fit — spec caching stays at stage-1's
+layer (or later: per-code-object side table).
+
+### The stage-2 design: TYPE specialization of FORMAT_WITH_SPEC
+Template: _SPECIALIZE_BINARY_OP pattern (adaptive counter →
+_Py_Specialize_FormatWithSpec → specialized variants + deopt).
+
+  _PyFormatCache { _Py_BackoffCounter counter; }   // type check is the
+                                                    // guard; no version
+                                                    // needed for exact
+                                                    // builtin types
+  FORMAT_WITH_SPEC_FLOAT: PyFloat_CheckExact(value) && 
+    PyUnicode_CheckExact(fmt_spec) → call _PyFloat_FormatAdvancedWriter
+    path directly (skip PyObject_Format → type lookup → slot wrapper).
+  FORMAT_WITH_SPEC_LONG / _STR: same shape.
+  Deopt: type mismatch → generic FORMAT_WITH_SPEC.
+
+Expected win: the G5-measured 31-35% dispatch gap on format(x, spec)
+call shapes, applied at f-string sites. Stage-1 spec cache composes
+underneath (parse savings stack on dispatch savings).
+
+### FORMAT_SIMPLE_FLOAT (the 780ns anomaly, stage 2b)
+Add float fast path to FORMAT_SIMPLE: PyFloat_CheckExact →
+float_repr direct. Addresses the biggest absolute number on the board
+(780 → ~250ns est.). Tiny diff, likely separately upstreamable.
+
+### B4 gate
+All stage-2 numbers must be re-attributed on a main-branch build
+(py-main on the enclave) before implementation: tier-2/JIT may already
+change dispatch economics vs the 3.12 measurements.
