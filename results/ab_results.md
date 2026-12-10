@@ -40,3 +40,26 @@ worth specializing (18% on every spec'd format site), and stage-2b
 (FORMAT_SIMPLE_FLOAT for bare {x}) remains the biggest absolute
 anomaly (565 vs 323ns). All numbers non-PGO; ratios to be verified
 on --enable-optimizations builds before upstream claims.
+
+## Stage-2b: FORMAT_SIMPLE float fast path (3-line diff, main branch)
+
+PyObject_Format already fast-paths str (identity) and int (PyObject_Str)
+on empty spec — float was simply absent from the list. Added
+PyFloat_CheckExact → PyObject_Str(obj): same pattern, 3 lines,
+Objects/abstract.c.
+
+| cell | before | after | delta |
+|---|---|---|---|
+| bare f"{x}" (float) | 565ns | **467ns** | **−17%** |
+| str(x) floor | 468ns | 468ns | (we now sit AT the floor) |
+
+Remaining 467ns is float_repr's shortest-roundtrip dtoa — irreducible
+without changing repr semantics. Correctness: semantic-equivalence
+asserts (str == f"{}" == __format__('') across edge values incl.
+±0.0/inf/nan), SUBCLASS GUARD verified (float subclass with custom
+__format__ correctly bypasses the fast path via CheckExact),
+test_format+test_fstring+test_float SUCCESS.
+
+Upstream posture: this is the cleanest artifact of the project —
+3 lines, established pattern, measurable win, zero semantic change.
+Candidate for a standalone first PR (ahead of the specialization work).

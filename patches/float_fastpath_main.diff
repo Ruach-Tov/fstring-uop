@@ -1,0 +1,15 @@
+--- a/Objects/abstract.c
++++ b/Objects/abstract.c
+@@ PyObject_Format fast-path block @@
+     /* Fast path for common types. */
+     if (format_spec == NULL || PyUnicode_GET_LENGTH(format_spec) == 0) {
+         if (PyUnicode_CheckExact(obj)) {
+             return Py_NewRef(obj);
+         }
+         if (PyLong_CheckExact(obj)) {
+             return PyObject_Str(obj);
+         }
++        if (PyFloat_CheckExact(obj)) {
++            return PyObject_Str(obj);
++        }
+     }
