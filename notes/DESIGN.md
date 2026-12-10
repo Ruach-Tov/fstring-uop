@@ -50,3 +50,24 @@ upstream motion.
 3.13+ adaptive/JIT: specialize stable-type call sites to skip the
 __format__ dict lookup (16.6%) — resolved function pointer + cached
 spec struct frozen at warmup. Design doc TBD after stage-1 numbers.
+
+## G-series findings (Medayek, Dec 10) — the design-settling numbers
+
+- **G5 DISPATCH ISOLATED END-TO-END**: `format(x,'.3f')` = 297ns vs
+  direct `x.__format__('.3f')` = 204ns → **93ns dispatch overhead
+  (31%)**; int: 84ns (35%). Confirms perf attribution's 16.6%
+  dict-lookup finding by independent method. THE specializing-uop win
+  lives in this gap — stage 2 is the headline, as Heath sequenced.
+- **G1/G2 guard economics**: dynamic-stable ≈ constant-spec today
+  (295ns) — post-specialization, guard-hit must stay ≤ this; G2
+  alternating-spec (294ns) is the REGRESSION SENTINEL — deopt storms
+  must not exceed baseline.
+- **G3 type-instability sentinel**: 354ns baseline.
+- **G4 SURPRISE — str.format beats f-strings multi-field** (8 fields:
+  1738ns vs 2127ns, 18%): BUILD_STRING's per-segment writer overhead
+  scales worse than template-parse-once + single writer. Two
+  implications: (a) a potential SEPARATE upstream finding/issue
+  (f-strings are supposed to be the fast path!); (b) multi-field
+  f-string sites may want a fused writer uop eventually — out of scope
+  for stages 1-2, noted for stage 3.
+- **G6 breadth**: bool=139ns, None=158ns (object.__format__ fallback).

@@ -102,6 +102,11 @@ INT_VAL = 123456789
 STR_VAL = "hello world"
 DECIMAL_VAL = Decimal("3.141592653589793")
 
+# Dynamic spec variables for G1
+_SPEC_3F = ".3f"
+_SPEC_D = "d"
+_SPEC_6F = ".6f"
+
 BENCHMARKS = {
     # --- FLOAT ---
     "float_no_spec": {
@@ -197,6 +202,66 @@ BENCHMARKS = {
         "format_bound": None, "str_format": None,
     },
 
+    # --- GUARD/DEOPT CELLS (G1-G6) ---
+
+    # G1: Dynamic-stable spec (same object every call)
+    "G1_dynamic_stable_float": {
+        "type": "float", "spec": "dynamic-stable .3f",
+        "fstring": lambda: f"{FLOAT_VAL:{_SPEC_3F}}",
+        "format_bound": lambda: format(FLOAT_VAL, _SPEC_3F),
+        "str_format": None, "percent": None,
+    },
+    "G1_dynamic_stable_int": {
+        "type": "int", "spec": "dynamic-stable d",
+        "fstring": lambda: f"{INT_VAL:{_SPEC_D}}",
+        "format_bound": lambda: format(INT_VAL, _SPEC_D),
+        "str_format": None, "percent": None,
+    },
+
+    # G2: Dynamic-unstable spec (alternating — deopt sentinel)
+    "G2_dynamic_unstable_float": {
+        "type": "float", "spec": "unstable .3f/.6f",
+        "fstring": None,  # can't alternate in lambda easily
+        "format_bound": None,  # handled by special runner
+        "str_format": None, "percent": None,
+    },
+
+    # G3: Type-unstable site (alternating float/int)
+    "G3_type_unstable": {
+        "type": "mixed", "spec": "type-unstable",
+        "fstring": None,  # handled by special runner
+        "format_bound": None,
+        "str_format": None, "percent": None,
+    },
+
+    # G5: Direct protocol — x.__format__('.3f')
+    "G5_direct_float": {
+        "type": "float", "spec": ".3f (direct)",
+        "fstring": lambda: FLOAT_VAL.__format__(".3f"),
+        "format_bound": lambda: format(FLOAT_VAL, ".3f"),
+        "str_format": None, "percent": None,
+    },
+    "G5_direct_int": {
+        "type": "int", "spec": "d (direct)",
+        "fstring": lambda: INT_VAL.__format__("d"),
+        "format_bound": lambda: format(INT_VAL, "d"),
+        "str_format": None, "percent": None,
+    },
+
+    # G6: bool/None __format__
+    "G6_bool": {
+        "type": "bool", "spec": "none",
+        "fstring": lambda: f"{True}",
+        "format_bound": lambda: format(True),
+        "str_format": None, "percent": None,
+    },
+    "G6_none": {
+        "type": "None", "spec": "none",
+        "fstring": lambda: f"{None}",
+        "format_bound": lambda: format(None),
+        "str_format": None, "percent": None,
+    },
+
     # --- STR ---
     "str_no_spec": {
         "type": "str", "spec": "none",
@@ -255,6 +320,70 @@ def bench_one(fn, n_iters, n_warmup, n_rounds):
     }
 
 
+def run_special_cells(n_iters, n_warmup, n_rounds):
+    """Run G2/G3/G4 cells that need custom loops."""
+    results = {}
+
+    # G2: Dynamic-unstable spec (alternating .3f/.6f)
+    specs = [_SPEC_3F, _SPEC_6F]
+    def g2_fn():
+        x = FLOAT_VAL
+        s = specs
+        for i in range(100):
+            format(x, s[i & 1])
+
+    print(f"  [G2] dynamic_unstable_float...", end=" ", flush=True)
+    r = bench_one(lambda: g2_fn(), n_iters // 100, n_warmup, n_rounds)
+    results["G2_dynamic_unstable_float"] = {
+        "type": "float", "spec": "unstable .3f/.6f",
+        "methods": {"format_bound": r},
+    }
+    print(f"{r['mean_ns']:.1f} ns/op (±{r['stdev_ns']:.1f})")
+
+    # G3: Type-unstable (alternating float/int)
+    vals = [FLOAT_VAL, INT_VAL]
+    def g3_fn():
+        v = vals
+        for i in range(100):
+            format(v[i & 1], _SPEC_D if isinstance(v[i & 1], int) else _SPEC_3F)
+
+    print(f"  [G3] type_unstable...", end=" ", flush=True)
+    r = bench_one(lambda: g3_fn(), n_iters // 100, n_warmup, n_rounds)
+    results["G3_type_unstable"] = {
+        "type": "mixed", "spec": "type-unstable",
+        "methods": {"format_bound": r},
+    }
+    print(f"{r['mean_ns']:.1f} ns/op (±{r['stdev_ns']:.1f})")
+
+    # G4: Multi-field templates (2, 4, 8 interpolations)
+    for n_fields in [2, 4, 8]:
+        x = FLOAT_VAL
+        if n_fields == 2:
+            fn_fs = lambda: f"{x:.3f} {x:.3f}"
+            fn_sf = lambda: "{:.3f} {:.3f}".format(x, x)
+        elif n_fields == 4:
+            fn_fs = lambda: f"{x:.3f} {x:.3f} {x:.3f} {x:.3f}"
+            fn_sf = lambda: "{:.3f} {:.3f} {:.3f} {:.3f}".format(x, x, x, x)
+        else:
+            fn_fs = lambda: f"{x:.3f} {x:.3f} {x:.3f} {x:.3f} {x:.3f} {x:.3f} {x:.3f} {x:.3f}"
+            fn_sf = lambda: "{:.3f} {:.3f} {:.3f} {:.3f} {:.3f} {:.3f} {:.3f} {:.3f}".format(x, x, x, x, x, x, x, x)
+
+        name = f"G4_multi_{n_fields}field"
+        results[name] = {"type": "float", "spec": f"{n_fields}-field .3f", "methods": {}}
+
+        print(f"  [G4] {name} fstring...", end=" ", flush=True)
+        r = bench_one(fn_fs, n_iters, n_warmup, n_rounds)
+        results[name]["methods"]["fstring"] = r
+        print(f"{r['mean_ns']:.1f} ns/op (±{r['stdev_ns']:.1f})")
+
+        print(f"  [G4] {name} str_format...", end=" ", flush=True)
+        r = bench_one(fn_sf, n_iters, n_warmup, n_rounds)
+        results[name]["methods"]["str_format"] = r
+        print(f"{r['mean_ns']:.1f} ns/op (±{r['stdev_ns']:.1f})")
+
+    return results
+
+
 def run_all():
     """Run all benchmarks, return structured results."""
     env = get_environment()
@@ -279,6 +408,10 @@ def run_all():
             r = bench_one(fn, ITERATIONS_PER_ROUND, WARMUP_ROUNDS, MEASURE_ROUNDS)
             results[name]["methods"][method] = r
             print(f"{r['mean_ns']:.1f} ns/op (±{r['stdev_ns']:.1f})")
+
+    # Run special cells (G2/G3/G4)
+    special = run_special_cells(ITERATIONS_PER_ROUND, WARMUP_ROUNDS, MEASURE_ROUNDS)
+    results.update(special)
 
     return {"environment": env, "config": {
         "warmup_rounds": WARMUP_ROUNDS,
