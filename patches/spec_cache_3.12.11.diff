@@ -1,0 +1,111 @@
+--- Python-3.12.11/Python/formatter_unicode.c	2025-06-03 11:41:47.000000000 -0400
++++ Python-3.12.11-patched/Python/formatter_unicode.c	2026-12-09 22:31:16.479982708 -0500
+@@ -139,6 +139,37 @@
+ } InternalFormatSpec;
+ 
+ 
++/* ── RUACH-TOV STAGE-1 INSTRUMENT: InternalFormatSpec cache ──
++   Measurement prototype: direct-mapped cache keyed on (spec object
++   pointer, default_type), guarded by exact text compare on hit.
++   Sound under pointer reuse: identical text ⟹ identical parse;
++   different text at same pointer fails the compare ⟹ reparse.
++   Stats exported via _format_spec_cache_stats() for the harness. */
++#define SPEC_CACHE_SIZE 128
++typedef struct {
++    PyObject *spec;          /* key: borrowed pointer, NEVER deref'd
++                                without text verification */
++    char default_type;
++    char default_align;
++    Py_ssize_t start, end;
++    /* guard: a copy of the spec text (specs are tiny) */
++    Py_UCS4 text[16];
++    Py_ssize_t text_len;     /* -1 = empty slot; >16 chars = uncacheable */
++    InternalFormatSpec parsed;
++} SpecCacheEntry;
++
++static SpecCacheEntry spec_cache[SPEC_CACHE_SIZE];
++static unsigned long long spec_cache_hits = 0;
++static unsigned long long spec_cache_misses = 0;
++static unsigned long long spec_cache_uncacheable = 0;
++
++static inline Py_ssize_t
++spec_cache_index(PyObject *spec, char default_type)
++{
++    return ((((uintptr_t)spec) >> 4) ^ (uintptr_t)default_type)
++           & (SPEC_CACHE_SIZE - 1);
++}
++
+ /*
+   ptr points to the start of the format_spec, end points just past its end.
+   fills in format with the parsed information.
+@@ -146,7 +177,7 @@
+   if failure, sets the exception
+ */
+ static int
+-parse_internal_render_format_spec(PyObject *obj,
++parse_internal_render_format_spec_impl(PyObject *obj,
+                                   PyObject *format_spec,
+                                   Py_ssize_t start, Py_ssize_t end,
+                                   InternalFormatSpec *format,
+@@ -365,6 +396,61 @@
+     *n_rpadding = *n_total - nchars - *n_lpadding;
+ }
+ 
++static int
++parse_internal_render_format_spec(PyObject *obj,
++                                  PyObject *format_spec,
++                                  Py_ssize_t start, Py_ssize_t end,
++                                  InternalFormatSpec *format,
++                                  char default_type,
++                                  char default_align)
++{
++    Py_ssize_t spec_len = end - start;
++    int kind = PyUnicode_KIND(format_spec);
++    const void *data = PyUnicode_DATA(format_spec);
++
++    if (spec_len > 16) {
++        spec_cache_uncacheable++;
++        return parse_internal_render_format_spec_impl(
++            obj, format_spec, start, end, format,
++            default_type, default_align);
++    }
++
++    Py_ssize_t ci = spec_cache_index(format_spec, default_type);
++    SpecCacheEntry *e = &spec_cache[ci];
++    if (e->text_len == spec_len && e->spec == format_spec
++        && e->default_type == default_type
++        && e->default_align == default_align
++        && e->start == start && e->end == end) {
++        int ok = 1;
++        for (Py_ssize_t i = 0; i < spec_len; i++) {
++            if (e->text[i] != PyUnicode_READ(kind, data, start + i)) {
++                ok = 0; break;
++            }
++        }
++        if (ok) {
++            spec_cache_hits++;
++            *format = e->parsed;
++            return 1;
++        }
++    }
++    spec_cache_misses++;
++    if (!parse_internal_render_format_spec_impl(
++            obj, format_spec, start, end, format,
++            default_type, default_align))
++        return 0;
++    /* fill */
++    e->spec = format_spec;
++    e->default_type = default_type;
++    e->default_align = default_align;
++    e->start = start;
++    e->end = end;
++    e->text_len = spec_len;
++    for (Py_ssize_t i = 0; i < spec_len; i++)
++        e->text[i] = PyUnicode_READ(kind, data, start + i);
++    e->parsed = *format;
++    return 1;
++}
++
+ /* Do the padding, and return a pointer to where the caller-supplied
+    content goes. */
+ static int
