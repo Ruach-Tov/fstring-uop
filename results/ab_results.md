@@ -63,3 +63,32 @@ test_format+test_fstring+test_float SUCCESS.
 Upstream posture: this is the cleanest artifact of the project —
 3 lines, established pattern, measurable win, zero semantic change.
 Candidate for a standalone first PR (ahead of the specialization work).
+
+## Aligned-PGO A/B (-falign-functions=64, both builds, pyperf)
+
+Root-cause follow-up: function-entry alignment pinned to the 64B
+I-cache line on both builds (after nm forensics showed hot functions
+landing at %64=48 in the earlier patched PGO build).
+
+| cell | pristine | patched | delta | reading |
+|---|---|---|---|---|
+| bare f"{x}" | 370±12 | 316±8 | **−15%** | the patch's win, now cleaner |
+| str(x) | 315±8 | 315±7 | **0%** | alignment FIXED cross-function noise |
+| bare f"{i}" | 102±4 | 83.5±1.7 | −18% | untouched path still shifts (see below) |
+| f"{x:.3f}" | 248±3 | 297±7 | +20% | untouched path still shifts (see below) |
+
+Interpretation: -falign-functions=64 eliminated the cross-function
+entry-alignment lottery (str identical between builds — previously ±4%).
+Residual swings on bareint/.3f trace to WITHIN-function layout: our 3
+added lines insert a branch in PyObject_Format, and PGO reorders that
+function's internal blocks differently per build — effects that function
+ENTRY alignment cannot pin. (.3f does not execute the added fast-path
+block — empty-spec guard — so its +20% is layout, not logic.)
+
+Honest upstream claim: bare-float −10…−17% across four independent
+build pairs (non-PGO, PGO, aligned-PGO, main-branch) with the mechanism
+isolated; per-cell absolute deltas on PGO builds carry ±10-20%
+within-function layout noise at this effect size — macro-suite
+(pyperformance) geometric means are the right arbiter for regressions,
+and the semantic argument (empty-spec float now matches the str/int
+precedent) stands independent of microbenchmarks.
