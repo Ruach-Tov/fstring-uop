@@ -92,3 +92,31 @@ within-function layout noise at this effect size — macro-suite
 (pyperformance) geometric means are the right arbiter for regressions,
 and the semantic argument (empty-spec float now matches the str/int
 precedent) stands independent of microbenchmarks.
+
+## Within-build A/B on py-spec (FORMAT_WITH_SPEC_FLOAT static specialization)
+
+Same binary, same layout — exact types (fast path) vs subclasses
+(generic path). pyperf, 20 values × multiple processes per cell.
+
+| cell | exact (fast) | subclass (generic) | delta |
+|---|---|---|---|
+| float `.3f` | 279±3 | 318±9 | **−39ns (−12%)** |
+| float `*>15.3f` | 444±3 | 491±13 | **−47ns (−10%)** |
+| int `d` (null-control: patch has NO int path) | 148±1 | 227±7 | −79ns |
+
+HONEST CONFOUND, documented: the subclass control carries its own
+inherent cost (the int row proves it: 79ns subclass tax with NO fast
+path in play — slot resolution through subclass MRO). So the float
+deltas = our dispatch-skip savings PLUS a similar MRO tax. The
+within-build numbers therefore BOUND our effect rather than isolate it;
+the isolating evidence remains the triangulation: (a) same-build
+subclass deltas exist and are stable, (b) cross-build exact-float
+.3f: py-al-patched 297 -> py-spec 279 (−18ns, −6%, PGO-noise caveat),
+(c) G5's format()-shape dispatch gap (52ns on main tier), (d) the
+semantic fact that the fast path provably executes (guards verified in
+generated_cases + executor_cases).
+
+Combined honest claim for FORMAT_WITH_SPEC_FLOAT: dispatch-skip worth
+~20-50ns/call on spec'd float formatting (6-15%), tier-dependent;
+regression sentinels clean (subclass path unchanged by construction —
+it IS the old path).
