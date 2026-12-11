@@ -28,8 +28,10 @@ notify_build() {
     # $1=status $2=detail — appends a JSON event; the laptop-side relay
     # (build_event_relay.sh) intercoms bocher. Guarded: never fails the build.
     mkdir -p "$(dirname "$EVENTS_FILE")" 2>/dev/null || return 0
+    local _detail
+    _detail=$(printf '%s' "$2" | tr '\n\r\t\"' ' ;  ' | head -c 400)
     printf '{"ts":"%s","host":"%s","status":"%s","label":"%s","detail":"%s"}
-'         "$(date -u +%FT%TZ)" "$(hostname)" "$1" "${BUILD_LABEL:-unlabeled}" "$2"         >> "$EVENTS_FILE" 2>/dev/null || true
+'         "$(date -u +%FT%TZ)" "$(hostname)" "$1" "${BUILD_LABEL:-unlabeled}" "$_detail"         >> "$EVENTS_FILE" 2>/dev/null || true
 }
 
 fail() { echo "BUILD-GUARD-FAIL: $*" >&2; notify_build GUARD-FAIL "$*"; exit 90; }
