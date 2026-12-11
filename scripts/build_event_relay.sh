@@ -18,6 +18,10 @@ while true; do
         while IFS= read -r line; do
             [ -z "$line" ] && continue
             n=$((n + 1))
+            # only relay well-formed events (fragments/garbage skipped):
+            if ! printf '%s' "$line" | grep -qE '^\{"ts":.*"status":'; then
+                continue
+            fi
             # intercom via local redis (dibbur's stream):
             redis-cli -h 127.0.0.1 XADD ruach:stream:bocher '*' \
                 sender build-relay \
