@@ -22,7 +22,17 @@
 
 set -u
 
-fail() { echo "BUILD-GUARD-FAIL: $*" >&2; exit 90; }
+EVENTS_FILE=${BUILD_EVENTS_FILE:-/mnt/data/shared/build_events/events.jsonl}
+
+notify_build() {
+    # $1=status $2=detail — appends a JSON event; the laptop-side relay
+    # (build_event_relay.sh) intercoms bocher. Guarded: never fails the build.
+    mkdir -p "$(dirname "$EVENTS_FILE")" 2>/dev/null || return 0
+    printf '{"ts":"%s","host":"%s","status":"%s","label":"%s","detail":"%s"}
+'         "$(date -u +%FT%TZ)" "$(hostname)" "$1" "${BUILD_LABEL:-unlabeled}" "$2"         >> "$EVENTS_FILE" 2>/dev/null || true
+}
+
+fail() { echo "BUILD-GUARD-FAIL: $*" >&2; notify_build GUARD-FAIL "$*"; exit 90; }
 
 # F2 guard: every DSL source must be older than its generated artifact.
 check_generated_fresh() {
@@ -61,8 +71,13 @@ check_profile_fresh() {
 
 # F1 guard: record a tree fingerprint at build start; verify at end.
 tree_fingerprint() {
-    find "$1" \( -name '*.c' -o -name '*.h' \) -newer "$1/configure" \
-        -printf '%p %T@\n' 2>/dev/null | sort | sha256sum | cut -c1-16
+    # Fingerprint SOURCE files only — use git's index as the universe so
+    # build-generated files (pyconfig.h, frozen modules, importlib
+    # headers) can't self-trigger F1 (which they did: first production
+    # run flagged the build's own byproducts as "mid-build edits").
+    ( cd "$1" && git ls-files -- '*.c' '*.h' 2>/dev/null \
+        | xargs stat --printf '%n %Y\n' 2>/dev/null ) \
+        | sort | sha256sum | cut -c1-16
 }
 
 preflight_cpython_tree() {
@@ -74,11 +89,16 @@ preflight_cpython_tree() {
 # The main entry: guarded PGO build.
 build_cpython_pgo() {
     local tree=$1 prefix=$2 cflags=${3:-}
+    # Ordering (learned 2026-12-11): distclean FIRST, then preflight.
+    # check_profile_fresh guards against building WITH stale .gcda —
+    # but distclean removes them, so checking before distclean rejects
+    # trees the build itself would have cleaned (false positive on the
+    # library's own first production run, naturally).
+    ( cd "$tree" && make distclean > /dev/null 2>&1 || true )
     preflight_cpython_tree "$tree"
     local fp_start fp_end
     fp_start=$(tree_fingerprint "$tree")
     ( cd "$tree" &&
-      make distclean > /dev/null 2>&1 || true
       CFLAGS="$cflags" ./configure --prefix="$prefix" \
           --enable-optimizations --with-lto=no > configure.guarded.log 2>&1 &&
       make -j "$(nproc --ignore=14)" > make.guarded.log 2>&1 &&
@@ -86,6 +106,7 @@ build_cpython_pgo() {
     fp_end=$(tree_fingerprint "$tree")
     [ "$fp_start" = "$fp_end" ] || fail "TREE CHANGED DURING BUILD (F1): fingerprint $fp_start -> $fp_end — mid-build edits corrupt PGO; rebuild required"
     echo "guard: tree stable through build"
+    notify_build BUILD-OK "$prefix"
     echo "BUILD-OK: $prefix"
 }
 

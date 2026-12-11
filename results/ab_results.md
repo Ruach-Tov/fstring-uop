@@ -149,3 +149,37 @@ interaction between pyperf's process sampling and tier-2 promotion of
 the measurement loop (the JIT may route hot loops through
 executor_cases where... TBD). Tomorrow's question; the quadrant table
 is the citable result.
+
+## ANOMALY RESOLVED: pyperf environment sanitization
+
+The multiprocess "on≈off at 230ns" anomaly had nothing to do with
+tiers, warmup, loop counts, statistics, or microarchitecture:
+**pyperf's parent process sanitizes the environment when spawning
+workers** — PYTHON_FASTFORMAT never reached them (verified by reading
+/proc/<worker>/environ: var absent). Every "off" full-mode run was
+actually a second ON run. Both arms measured the fast path: 230=230.
+
+With `--inherit-environ PYTHON_FASTFORMAT`:
+  full multiprocess: on=231ns, off=269ns → **−38ns (−14%)**,
+  consistent with the kill-switch quadrant (−35ns), perf stat
+  (−115 cycles/call), and the fixed-loop sweeps.
+
+Hunt log (each step eliminated a hypothesis): tier-2 promotion (JIT
+present but not the cause), warmup counts (flat 1-8), loop counts
+(delta stable 50K-1M), per-worker bimodality (none — every worker
+read 230 both arms), exact worker-cmdline replication (standalone
+showed the delta! → environment was the only remaining difference),
+/proc/PID/environ (var absent → QED).
+
+LESSON (for the methodology section): env-var kill-switches +
+process-spawning benchmark harnesses = silent arm-collapse. Always
+verify the variable REACHES the measured process (/proc/environ), or
+use pyperf --inherit-environ. The instrument's hygiene feature
+(clean worker environments) was the confound.
+
+FINAL CONSISTENT PICTURE, five independent methods:
+  kill-switch quadrant (timeit-min): −35ns
+  perf stat hardware counters:       −115 cycles ≈ −38ns, −1.24B insns
+  fixed-loop pyperf sweeps:          −34ns (stable 50K-1M loops)
+  exact-worker-replica:              −33ns
+  full pyperf + inherit-environ:     −38ns (−14%)
