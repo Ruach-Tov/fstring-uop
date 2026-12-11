@@ -64,7 +64,9 @@ check_profile_fresh() {
     local newest_gcda stale
     newest_gcda=$(find "$tree" -name '*.gcda' -printf '%T@\n' 2>/dev/null | sort -rn | head -1)
     [ -z "$newest_gcda" ] && { echo "guard: no profile data present (clean)"; return 0; }
-    stale=$(find "$tree" \( -name '*.c' -o -name '*.h' \) -newermt "@${newest_gcda%.*}" | head -3)
+    stale=$(find "$tree" \( -name '*.c' -o -name '*.h' \) \
+        ! -name 'conftest*' ! -path '*/config.cache/*' \
+        -newermt "@${newest_gcda%.*}" | head -3)
     [ -n "$stale" ] && fail "STALE PROFILE DATA: sources newer than .gcda (e.g. $stale) — run 'make distclean' before profile-opt (failure class F3)"
     echo "guard: profile data consistent"
 }
