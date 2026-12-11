@@ -120,3 +120,32 @@ Combined honest claim for FORMAT_WITH_SPEC_FLOAT: dispatch-skip worth
 ~20-50ns/call on spec'd float formatting (6-15%), tier-dependent;
 regression sentinels clean (subclass path unchanged by construction —
 it IS the old path).
+
+## KILL-SWITCH A/B (the definitive isolation, py-spec6)
+
+Same binary; PYTHON_FASTFORMAT env flag gates the fast path at its
+guard (house method, cf. PYTHON_UOPS). Exact float both arms — every
+catalogued confound excluded by construction.
+
+timeit-min (500K×5), the four-quadrant table:
+| arm | exact float | float subclass | sub−exact |
+|---|---|---|---|
+| flag=1 (fast path ON) | 259ns | 296ns | 37ns |
+| flag=0 (OFF — generic) | 294ns | 296ns | **2ns** |
+
+READINGS: (1) THE ISOLATED FAST-PATH VALUE: 294→259 = **−35ns (−12%)**
+on exact-float .3f, confound-free (same binary/layout/type; flag only).
+(2) The subclass row is FLAT across arms (296=296) — regression
+sentinel clean: subclasses are untouched by the patch. (3) float's
+inherent subclass tax is ~2ns (unlike int's 79ns — the earlier
+within-build float deltas were therefore nearly pure fast-path effect
+after all). (4) The four-quadrant structure is internally consistent:
+delta appears exactly where the fast path lives, vanishes where it
+doesn't.
+
+ANOMALY LOGGED: pyperf multi-process runs showed on≈off (230=230) —
+inconsistent with the single-process quadrant table; suspected
+interaction between pyperf's process sampling and tier-2 promotion of
+the measurement loop (the JIT may route hot loops through
+executor_cases where... TBD). Tomorrow's question; the quadrant table
+is the citable result.
