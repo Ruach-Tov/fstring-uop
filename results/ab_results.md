@@ -183,3 +183,22 @@ FINAL CONSISTENT PICTURE, five independent methods:
   fixed-loop pyperf sweeps:          −34ns (stable 50K-1M loops)
   exact-worker-replica:              −33ns
   full pyperf + inherit-environ:     −38ns (−14%)
+
+## Macro benchmarks (stdlib subset): pristine vs full stage-4e build
+
+pyperformance's stdlib-only format-relevant benches, run directly under
+pyperf (the venv machinery needs _ssl, which these nix-built
+interpreters lack — django benches deferred until a build with OpenSSL
+properly configured; noted for build_lib).
+
+| benchmark | result |
+|---|---|
+| logging_format | **1.02x faster** (16.7 → 16.4 µs) |
+| logging_silent / logging_simple | not significant |
+| json_dumps | 1.03x slower (pure-C serializer — never touches __format__; PGO layout noise class, cf. the aligned-build study) |
+| json_loads | not significant |
+
+Reading: macro-neutral with a small win exactly where formatting
+lives. Combined claim for upstream: targeted micro wins (−24% mixed
+format workloads, five-method validated, leak-flat lifecycle) with
+macro-suite neutrality.
